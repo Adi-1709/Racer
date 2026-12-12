@@ -3,11 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { assetUrl, reportAssetFailure } from "@/lib/assets";
-import {
-  DEFAULT_PARAMS,
-  fitSubjectToBox,
-  HeroScene,
-} from "@/lib/hero-scene";
+import type { HeroScene } from "@/lib/hero-scene";
 import {
   attachTextReveal,
   createRevealController,
@@ -139,12 +135,16 @@ export function HeroSection() {
       },
     });
 
+    let effectDisposed = false;
     let scene: HeroScene | null = null;
     let unsubPoll: (() => void) | null = null;
     let unsubRender: (() => void) | null = null;
     let unsubPointer: (() => void) | null = null;
     let ro: ResizeObserver | null = null;
     let io: IntersectionObserver | null = null;
+    let coarseMedia: MediaQueryList | null = null;
+    let onCoarseChange: (() => void) | null = null;
+    let resizeRaf = 0;
     let t1: number | undefined;
     let t2: number | undefined;
     let readyFired = false;
@@ -161,7 +161,7 @@ export function HeroSection() {
     };
 
     const onSceneReady = () => {
-      if (readyFired) return;
+      if (readyFired || effectDisposed) return;
       readyFired = true;
       if (veilRef.current) {
         veilRef.current.classList.add("is-clearing");
@@ -175,13 +175,14 @@ export function HeroSection() {
       const LIFT_TIMEOUT_MS = 3000;
 
       t1 = window.setTimeout(() => {
+        if (effectDisposed) return;
         startPageEntrance();
         veilLiftSpring.to(0, { immediate: reduced });
 
         const finishRemove = () => {
           unsubPoll?.();
           unsubPoll = null;
-          setVeilRemoved(true);
+          if (!effectDisposed) setVeilRemoved(true);
         };
 
         unsubPoll = subscribe(() => {
@@ -197,154 +198,149 @@ export function HeroSection() {
       }, reduced ? 0 : CLEAR_MS + PAUSE_MS);
     };
 
-    try {
-      scene = new HeroScene(canvas);
-    } catch {
-      scene = null;
-    }
-
-    if (!scene) {
-      setNoWebgl(true);
-      onSceneReady();
-    } else {
-      scene.onReady = onSceneReady;
-
-      const applyFit = () => {
-        if (!scene) return;
-        const s = section.getBoundingClientRect();
-        const hasBox = fitBox.offsetParent !== null;
-        const b = hasBox ? fitBox.getBoundingClientRect() : null;
-        scene.setParams({
-          ...DEFAULT_PARAMS,
-          ...(hasBox && b
-            ? fitSubjectToBox(
-                DEFAULT_PARAMS,
-                { top: b.top - s.top, height: b.height },
-                sceneWrap.clientHeight,
-              )
-            : null),
-          ...(window.matchMedia("(max-width: 1023px)").matches ? { bgRevealOpacity: 0 } : null),
-          ...(window.matchMedia("(hover: none)").matches ? { autoSweepAmount: 0.76 } : null),
-          ...(window.matchMedia("(max-width: 639px)").matches
-            ? { sweepRadius: 0.95, sweepWarp: 0.18, autoSweepAmount: 0.55 }
-            : null),
-          ...(scene.tier.reveal ? null : { autoSweepAmount: 0 }),
-        });
-      };
-
-      const handlePointerMove = (e: PointerEvent) => {
-        if (!scene) return;
-        const x = (e.clientX / (window.innerWidth || 1)) * 2 - 1;
-        const y = (e.clientY / (window.innerHeight || 1)) * 2 - 1;
-        scene.setPointer(x, y);
-      };
-
-      let pointerBound = false;
-      const syncPointer = (enabled: boolean) => {
-        if (enabled && !pointerBound) {
-          window.addEventListener("pointermove", handlePointerMove, { passive: true });
-          pointerBound = true;
-        } else if (!enabled && pointerBound) {
-          window.removeEventListener("pointermove", handlePointerMove);
-          pointerBound = false;
+    void import("@/lib/hero-scene")
+      .then(({ DEFAULT_PARAMS, fitSubjectToBox, HeroScene: HeroSceneCtor }) => {
+        if (effectDisposed) return;
+        try {
+          scene = new HeroSceneCtor(canvas);
+        } catch {
+          scene = null;
         }
-      };
-      unsubPointer = () => syncPointer(false);
 
-      scene.resize(sceneWrap.clientWidth || window.innerWidth, sceneWrap.clientHeight || window.innerHeight);
-      applyFit();
-      syncPointer(scene.tier.pointerEnabled);
+        if (!scene) {
+          setNoWebgl(true);
+          onSceneReady();
+          return;
+        }
 
-      let lastWidth = sceneWrap.clientWidth;
-      let lastCoarse = scene.tier.coarsePointer;
-      let resizeRaf = 0;
+        scene.onReady = onSceneReady;
 
-      const onContainerResize = () => {
-        if (resizeRaf || !scene) return;
-        resizeRaf = requestAnimationFrame(() => {
-          resizeRaf = 0;
+        const applyFit = () => {
           if (!scene) return;
-          const w = sceneWrap.clientWidth || window.innerWidth;
-          const h = sceneWrap.clientHeight || window.innerHeight;
-          const coarseNow = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-          if (coarseNow && w === lastWidth && coarseNow === lastCoarse) return;
-          if (w !== lastWidth || coarseNow !== lastCoarse) {
-            const tier = scene.retune();
-            syncPointer(tier.pointerEnabled);
+          const s = section.getBoundingClientRect();
+          const hasBox = fitBox.offsetParent !== null;
+          const b = hasBox ? fitBox.getBoundingClientRect() : null;
+          scene.setParams({
+            ...DEFAULT_PARAMS,
+            ...(hasBox && b
+              ? fitSubjectToBox(
+                  DEFAULT_PARAMS,
+                  { top: b.top - s.top, height: b.height },
+                  sceneWrap.clientHeight,
+                )
+              : null),
+            ...(window.matchMedia("(max-width: 1023px)").matches ? { bgRevealOpacity: 0 } : null),
+            ...(window.matchMedia("(hover: none)").matches ? { autoSweepAmount: 0.76 } : null),
+            ...(window.matchMedia("(max-width: 639px)").matches
+              ? { sweepRadius: 0.95, sweepWarp: 0.18, autoSweepAmount: 0.55 }
+              : null),
+            ...(scene.tier.reveal ? null : { autoSweepAmount: 0 }),
+          });
+        };
+
+        const handlePointerMove = (e: PointerEvent) => {
+          if (!scene) return;
+          const x = (e.clientX / (window.innerWidth || 1)) * 2 - 1;
+          const y = (e.clientY / (window.innerHeight || 1)) * 2 - 1;
+          scene.setPointer(x, y);
+        };
+
+        let pointerBound = false;
+        const syncPointer = (enabled: boolean) => {
+          if (enabled && !pointerBound) {
+            window.addEventListener("pointermove", handlePointerMove, { passive: true });
+            pointerBound = true;
+          } else if (!enabled && pointerBound) {
+            window.removeEventListener("pointermove", handlePointerMove);
+            pointerBound = false;
           }
-          lastWidth = w;
-          lastCoarse = coarseNow;
-          scene.resize(w, h);
-          applyFit();
-        });
-      };
+        };
+        unsubPointer = () => syncPointer(false);
 
-      ro = new ResizeObserver(onContainerResize);
-      ro.observe(sceneWrap);
-
-      const coarseMedia = window.matchMedia("(hover: none) and (pointer: coarse)");
-      const onCoarseChange = () => {
-        if (!scene) return;
-        const tier = scene.retune();
-        syncPointer(tier.pointerEnabled);
+        scene.resize(sceneWrap.clientWidth || window.innerWidth, sceneWrap.clientHeight || window.innerHeight);
         applyFit();
-      };
-      coarseMedia.addEventListener("change", onCoarseChange);
+        syncPointer(scene.tier.pointerEnabled);
 
-      let heroInView = true;
-      let heroCooldown = 10;
-      io = new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          heroInView = entry.isIntersecting;
-          if (heroInView) heroCooldown = 10;
+        let lastWidth = sceneWrap.clientWidth;
+        let lastCoarse = scene.tier.coarsePointer;
+
+        const onContainerResize = () => {
+          if (resizeRaf || !scene) return;
+          resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = 0;
+            if (!scene) return;
+            const w = sceneWrap.clientWidth || window.innerWidth;
+            const h = sceneWrap.clientHeight || window.innerHeight;
+            const coarseNow = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+            if (coarseNow && w === lastWidth && coarseNow === lastCoarse) return;
+            if (w !== lastWidth || coarseNow !== lastCoarse) {
+              const tier = scene.retune();
+              syncPointer(tier.pointerEnabled);
+            }
+            lastWidth = w;
+            lastCoarse = coarseNow;
+            scene.resize(w, h);
+            applyFit();
+          });
+        };
+
+        ro = new ResizeObserver(onContainerResize);
+        ro.observe(sceneWrap);
+
+        coarseMedia = window.matchMedia("(hover: none) and (pointer: coarse)");
+        onCoarseChange = () => {
+          if (!scene) return;
+          const tier = scene.retune();
+          syncPointer(tier.pointerEnabled);
+          applyFit();
+        };
+        coarseMedia.addEventListener("change", onCoarseChange);
+
+        let heroInView = true;
+        let heroCooldown = 10;
+        io = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            heroInView = entry.isIntersecting;
+            if (heroInView) heroCooldown = 10;
+          }
+        });
+        io.observe(section);
+
+        const COVERED_AFTER = 1.15;
+        unsubRender = subscribe(
+          (time) => {
+            if (!scene) return;
+            if (document.visibilityState !== "visible") return;
+            if (window.scrollY > window.innerHeight * COVERED_AFTER) return;
+            if (!heroInView) {
+              if (heroCooldown <= 0) return;
+              heroCooldown -= 1;
+            }
+            scene.update(time);
+          },
+          () => scene?.tier.frameInterval ?? 0,
+        );
+      })
+      .catch(() => {
+        if (!effectDisposed) {
+          setNoWebgl(true);
+          onSceneReady();
         }
       });
-      io.observe(section);
-
-      const COVERED_AFTER = 1.15;
-      unsubRender = subscribe(
-        (time) => {
-          if (!scene) return;
-          if (document.visibilityState !== "visible") return;
-          if (window.scrollY > window.innerHeight * COVERED_AFTER) return;
-          if (!heroInView) {
-            if (heroCooldown <= 0) return;
-            heroCooldown -= 1;
-          }
-          scene.update(time);
-        },
-        () => scene?.tier.frameInterval ?? 0,
-      );
-
-      return () => {
-        if (t1) clearTimeout(t1);
-        if (t2) clearTimeout(t2);
-        if (resizeRaf) cancelAnimationFrame(resizeRaf);
-        unsubPoll?.();
-        unsubRender?.();
-        unsubPointer?.();
-        ro?.disconnect();
-        io?.disconnect();
-        coarseMedia.removeEventListener("change", onCoarseChange);
-        progressSpring.stop();
-        veilNameSpring.stop();
-        veilClearSpring.stop();
-        veilLiftSpring.stop();
-        mastheadCtrl?.destroy();
-        driverIdCtrl?.destroy();
-        heroNameCtrl?.destroy();
-        metaCtrls.forEach((c) => c.destroy());
-        panelsCtrl?.destroy();
-        statCtrls.forEach((c) => c.destroy());
-        actionsCtrl?.destroy();
-        scene?.dispose();
-      };
-    }
 
     return () => {
+      effectDisposed = true;
       if (t1) clearTimeout(t1);
       if (t2) clearTimeout(t2);
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
       unsubPoll?.();
+      unsubRender?.();
+      unsubPointer?.();
+      ro?.disconnect();
+      io?.disconnect();
+      if (coarseMedia && onCoarseChange) {
+        coarseMedia.removeEventListener("change", onCoarseChange);
+      }
       progressSpring.stop();
       veilNameSpring.stop();
       veilClearSpring.stop();
@@ -356,6 +352,7 @@ export function HeroSection() {
       panelsCtrl?.destroy();
       statCtrls.forEach((c) => c.destroy());
       actionsCtrl?.destroy();
+      scene?.dispose();
     };
   }, []);
 

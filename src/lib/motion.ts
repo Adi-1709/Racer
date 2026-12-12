@@ -1,6 +1,6 @@
 "use client";
 
-import Lenis from "lenis";
+import type Lenis from "lenis";
 
 export interface SpringConfig {
   tension: number;
@@ -97,22 +97,34 @@ export function subscribe(
 // ==================== GLOBAL LENIS SMOOTH SCROLL ====================
 let globalLenis: Lenis | null = null;
 let globalLenisUnsub: (() => void) | null = null;
+let lenisInitStarted = false;
 let scrollLockCount = 0;
 
 export function initGlobalSmoothScroll(): void {
-  if (typeof window === "undefined" || isReducedMotion() || globalLenis) return;
-  globalLenis = new Lenis({
-    smoothWheel: true,
-    lerp: 0.095,
-    wheelMultiplier: 1,
-    touchMultiplier: 1.5,
-  });
-  globalLenisUnsub = subscribe((time) => {
-    globalLenis?.raf(time);
-  }, () => 0, -10);
+  if (typeof window === "undefined" || isReducedMotion() || globalLenis || lenisInitStarted) {
+    return;
+  }
+  lenisInitStarted = true;
+  void import("lenis")
+    .then(({ default: LenisCtor }) => {
+      if (!lenisInitStarted || globalLenis) return;
+      globalLenis = new LenisCtor({
+        smoothWheel: true,
+        lerp: 0.095,
+        wheelMultiplier: 1,
+        touchMultiplier: 1.5,
+      });
+      globalLenisUnsub = subscribe((time) => {
+        globalLenis?.raf(time);
+      }, () => 0, -10);
+    })
+    .catch(() => {
+      lenisInitStarted = false;
+    });
 }
 
 export function destroyGlobalSmoothScroll(): void {
+  lenisInitStarted = false;
   globalLenisUnsub?.();
   globalLenisUnsub = null;
   globalLenis?.destroy();

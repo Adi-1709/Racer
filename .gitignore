@@ -5,6 +5,7 @@
 
 # Next.js build & types
 /.next/
+/.next-dev/
 /out/
 /build
 next-env.d.ts
